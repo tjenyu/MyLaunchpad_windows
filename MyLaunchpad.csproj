@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>MyLaunchpad</RootNamespace>
+    <AssemblyName>MyLaunchpad</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <StartupObject>MyLaunchpad.Program</StartupObject>
+    <Version>1.1.0</Version>
+    <Product>MyLaunchpad</Product>
+    <Description>Windows 全螢幕啟動器</Description>
+    <!-- XAML is loaded at run time (embedded below), so no markup compiler is needed -->
+    <EnableDefaultPageItems>false</EnableDefaultPageItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\app.ico" LogicalName="app.ico" />
+    <EmbeddedResource Include="UI\*.xaml" LogicalName="%(Filename).xaml" />
+    <None Remove="App.xaml" />
+  </ItemGroup>
+</Project>

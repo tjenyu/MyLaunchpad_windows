@@ -1,0 +1,53 @@
+<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Margin="20">
+        <TextBlock Text="喚出快捷鍵" FontWeight="SemiBold" Margin="0,0,0,6"/>
+        <DockPanel Margin="0,0,0,4">
+            <Button x:Name="ResetHotkeyButton" DockPanel.Dock="Right" Content="預設 Alt+Space" Padding="10,3" Margin="8,0,0,0"/>
+            <TextBox x:Name="HotkeyBox" Padding="4,3" IsReadOnly="True" IsReadOnlyCaretVisible="False"/>
+        </DockPanel>
+        <TextBlock Text="點一下輸入框，再按下想要的組合鍵（需含 Ctrl / Alt / Shift / Win）" Foreground="Gray" FontSize="12" Margin="0,0,0,16"/>
+
+        <TextBlock Text="外觀" FontWeight="SemiBold" Margin="0,0,0,6"/>
+        <Grid Margin="0,0,0,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="110"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="56"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <TextBlock Text="圖示大小" VerticalAlignment="Center" Margin="0,0,0,8"/>
+            <Slider x:Name="IconSizeSlider" Grid.Column="1" Minimum="48" Maximum="128" TickFrequency="8" IsSnapToTickEnabled="True" VerticalAlignment="Center" Margin="0,0,0,8"/>
+            <TextBlock x:Name="IconSizeText" Grid.Column="2" VerticalAlignment="Center" TextAlignment="Right" Margin="0,0,0,8"/>
+
+            <TextBlock Grid.Row="1" Text="背景模糊" VerticalAlignment="Center" Margin="0,0,0,8"/>
+            <Slider x:Name="BlurSlider" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="60" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" Margin="0,0,0,8"/>
+            <TextBlock x:Name="BlurText" Grid.Row="1" Grid.Column="2" VerticalAlignment="Center" TextAlignment="Right" Margin="0,0,0,8"/>
+
+            <TextBlock Grid.Row="2" Text="每頁欄 × 列" VerticalAlignment="Center"/>
+            <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal">
+                <ComboBox x:Name="ColsBox" Width="90"/>
+                <TextBlock Text="×" VerticalAlignment="Center" Margin="10,0"/>
+                <ComboBox x:Name="RowsBox" Width="90"/>
+            </StackPanel>
+        </Grid>
+
+        <TextBlock Text="系統" FontWeight="SemiBold" Margin="0,0,0,6"/>
+        <CheckBox x:Name="StartupBox" Content="隨 Windows 啟動（啟動後留在系統匣）" Margin="0,0,0,8"/>
+        <CheckBox x:Name="SendToBox" Content="在檔案總管右鍵「傳送到」加入 MyLaunchpad" Margin="0,0,0,16"/>
+
+        <TextBlock Text="備份" FontWeight="SemiBold" Margin="0,0,0,6"/>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+            <Button x:Name="ExportButton" Content="匯出備份…" Padding="12,4" Margin="0,0,8,0"/>
+            <Button x:Name="ImportButton" Content="匯入備份…" Padding="12,4" Margin="0,0,8,0"/>
+            <Button x:Name="OpenDataButton" Content="開啟資料夾" Padding="12,4"/>
+        </StackPanel>
+        <TextBlock x:Name="DataPathText" Foreground="Gray" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,16"/>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="OkButton" Content="儲存" IsDefault="True" Width="88" Padding="0,5" Margin="0,0,8,0"/>
+            <Button Content="取消" IsCancel="True" Width="88" Padding="0,5"/>
+        </StackPanel>
+    </StackPanel>

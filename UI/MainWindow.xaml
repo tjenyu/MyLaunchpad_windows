@@ -1,0 +1,103 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Name="Root" ClipToBounds="True" Background="Transparent">
+    <Grid.Resources>
+        <Style x:Key="GlassButton" TargetType="Button">
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="FontSize" Value="17"/>
+            <Setter Property="Width" Value="38"/>
+            <Setter Property="Height" Value="34"/>
+            <Setter Property="Margin" Value="6,0,0,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" CornerRadius="10" Background="#30FFFFFF" BorderBrush="#40FFFFFF" BorderThickness="1" Padding="10,0">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#55FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#70FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Grid.Resources>
+        <!-- Blurred snapshot of the screen behind the launcher -->
+        <Image x:Name="BackdropImage" Stretch="Fill" IsHitTestVisible="False">
+            <Image.Effect>
+                <BlurEffect x:Name="BackdropBlur" Radius="30" KernelType="Gaussian" RenderingBias="Performance"/>
+            </Image.Effect>
+        </Image>
+        <Rectangle x:Name="Dim" Fill="Black" Opacity="0.36" IsHitTestVisible="False"/>
+
+        <Grid x:Name="ContentRoot" RenderTransformOrigin="0.5,0.5">
+            <Grid.RenderTransform>
+                <ScaleTransform x:Name="ContentScale" ScaleX="1" ScaleY="1"/>
+            </Grid.RenderTransform>
+
+            <!-- Search -->
+            <Border x:Name="SearchBorder" Tag="control" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,36,0,0"
+                    Width="300" Height="36" CornerRadius="10" Background="#30FFFFFF" BorderBrush="#45FFFFFF" BorderThickness="1">
+                <Grid>
+                    <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="#CCFFFFFF" FontSize="14" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                    <TextBlock x:Name="SearchHint" Text="搜尋" Foreground="#A0FFFFFF" FontSize="15" Margin="34,0,0,1" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                    <TextBox x:Name="SearchBox" Background="Transparent" BorderThickness="0" Foreground="White" CaretBrush="White"
+                             FontSize="15" Padding="30,0,10,0" VerticalContentAlignment="Center" SelectionBrush="#80FFFFFF"/>
+                </Grid>
+            </Border>
+
+            <!-- Top-right buttons -->
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,36,36,0">
+                <Button x:Name="DoneButton" Style="{StaticResource GlassButton}" Width="Auto" FontSize="14" Content="完成" Visibility="Collapsed" ToolTip="結束排列 (Esc)"/>
+                <Button x:Name="AddButton" Style="{StaticResource GlassButton}" ToolTip="新增項目"><TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"/></Button>
+                <Button x:Name="SettingsButton" Style="{StaticResource GlassButton}" ToolTip="設定"><TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"/></Button>
+            </StackPanel>
+
+            <!-- Pages -->
+            <Grid x:Name="PagesViewport" Margin="0,100,0,76" ClipToBounds="False" Background="Transparent">
+                <StackPanel x:Name="PagesHost" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top">
+                    <StackPanel.RenderTransform>
+                        <TranslateTransform x:Name="PagesShift"/>
+                    </StackPanel.RenderTransform>
+                </StackPanel>
+                <Canvas x:Name="SearchCanvas" Visibility="Collapsed"/>
+                <StackPanel x:Name="EmptyPanel" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <TextBlock x:Name="EmptyHint" Foreground="#D0FFFFFF" FontSize="16" TextAlignment="Center" LineHeight="28" IsHitTestVisible="False"/>
+                    <Button x:Name="QuickSetupButton" Style="{StaticResource GlassButton}" Width="Auto" Height="40" FontSize="15"
+                            HorizontalAlignment="Center" Margin="0,20,0,0" Content="快速建立：一次拖放多個程式"/>
+                </StackPanel>
+                <TextBlock x:Name="NoResults" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Foreground="#B0FFFFFF" FontSize="16" Text="找不到符合的項目" IsHitTestVisible="False"/>
+            </Grid>
+
+            <!-- Page dots -->
+            <StackPanel x:Name="Dots" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,34"/>
+        </Grid>
+
+        <!-- Opened folder -->
+        <Grid x:Name="FolderOverlay" Visibility="Collapsed">
+            <Rectangle x:Name="FolderDim" Fill="Black" Opacity="0.35"/>
+            <Border x:Name="FolderPanel" HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="28"
+                    Background="#48FFFFFF" BorderBrush="#50FFFFFF" BorderThickness="1" Padding="28,20,28,28">
+                <StackPanel>
+                    <TextBox x:Name="FolderName" HorizontalAlignment="Center" MinWidth="200" Background="Transparent" BorderThickness="0"
+                             Foreground="White" CaretBrush="White" FontSize="24" FontWeight="SemiBold" TextAlignment="Center" Margin="0,0,0,14"/>
+                    <WrapPanel x:Name="FolderItems" HorizontalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Dragged icon follows the pointer here -->
+        <Canvas x:Name="DragLayer" IsHitTestVisible="False"/>
+
+        <!-- Short messages -->
+        <Border x:Name="Toast" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,70" Padding="18,12"
+                CornerRadius="12" Background="#E0202024" Visibility="Collapsed" IsHitTestVisible="False" MaxWidth="560">
+            <TextBlock x:Name="ToastText" Foreground="White" FontSize="14" TextWrapping="Wrap"/>
+        </Border>
+    </Grid>
