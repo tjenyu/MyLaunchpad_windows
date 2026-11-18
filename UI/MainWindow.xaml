@@ -28,11 +28,8 @@
         </Style>
     </Grid.Resources>
         <!-- Blurred snapshot of the screen behind the launcher -->
-        <Image x:Name="BackdropImage" Stretch="Fill" IsHitTestVisible="False">
-            <Image.Effect>
-                <BlurEffect x:Name="BackdropBlur" Radius="30" KernelType="Gaussian" RenderingBias="Performance"/>
-            </Image.Effect>
-        </Image>
+        <!-- Blurred copy of the screen behind the launcher (blurred once when captured, not every frame) -->
+        <Image x:Name="BackdropImage" Stretch="Fill" IsHitTestVisible="False" RenderOptions.BitmapScalingMode="Linear"/>
         <Rectangle x:Name="Dim" Fill="Black" Opacity="0.36" IsHitTestVisible="False"/>
 
         <Grid x:Name="ContentRoot" RenderTransformOrigin="0.5,0.5">

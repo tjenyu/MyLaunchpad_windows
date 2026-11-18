@@ -10,7 +10,10 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <StartupObject>MyLaunchpad.Program</StartupObject>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
+    <!-- Precompiled code: no JIT pause on the first open -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <TieredPGO>true</TieredPGO>
     <Product>MyLaunchpad</Product>
     <Description>Windows 全螢幕啟動器</Description>
     <!-- XAML is loaded at run time (embedded below), so no markup compiler is needed -->

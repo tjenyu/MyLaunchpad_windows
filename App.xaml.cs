@@ -52,6 +52,8 @@ namespace MyLaunchpad
             bool hotkeyOk = RegisterHotkey(_cfg.Settings.Hotkey);
 
             _single.ArgsReceived += args => Dispatcher.BeginInvoke(() => HandleArgs(args));
+            // Prepare the launcher off screen while the app is idle, so even the first open is smooth.
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => _main?.WarmUp());
             _single.StartListening();
 
             if (!hotkeyOk)

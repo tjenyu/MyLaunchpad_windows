@@ -26,7 +26,6 @@ namespace MyLaunchpad.UI
         // ---- elements from MainWindow.xaml (filled by XamlLoader) ----
         private Grid Root = null!;
         private Image BackdropImage = null!;
-        private BlurEffect BackdropBlur = null!;
         private ScaleTransform ContentScale = null!;
         private Rectangle Dim = null!;
         private Grid ContentRoot = null!;
@@ -100,6 +99,9 @@ namespace MyLaunchpad.UI
         private DateTime _lastWheel;
         private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(4) };
 
+        private static readonly SolidColorBrush ShadowBrush = CreateFrozen(Color.FromArgb(150, 0, 0, 0));
+        private static SolidColorBrush CreateFrozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+
         private int IconSize => Math.Clamp(_cfg.Settings.IconSize, 40, 160);
         private int Capacity => _cols * _rows;
         private bool Searching => SearchBox.Text.Trim().Length > 0;
@@ -156,12 +158,25 @@ namespace MyLaunchpad.UI
             MouseRightButtonUp += OnRightClick;
             Deactivated += (_, _) =>
             {
+                if (_warming) return;
                 // A context menu or dialog of our own does not count as leaving the launcher.
                 if (_modalDepth == 0 && _menusOpen == 0 && IsVisible && !_hiding) HideLauncher();
             };
             Drop += OnDrop;
             DragOver += (_, e) => { e.Effects = DragDropEffects.Copy; e.Handled = true; };
-            SizeChanged += (_, _) => { _layoutDirty = true; if (IsVisible) RefreshAll(); };
+            SizeChanged += (_, _) =>
+            {
+                if (!IsVisible || _warming) return;
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+                {
+                    // Only rebuild if the real size differs from the size the icons were laid out for.
+                    if (IsVisible && !_warming && (Math.Abs(PagesViewport.ActualWidth - _vpW) > 2 || Math.Abs(PagesViewport.ActualHeight - _vpH) > 2))
+                    {
+                        _layoutDirty = true;
+                        RefreshAll();
+                    }
+                });
+            };
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() => _layoutDirty = true);
 
             SourceInitialized += (_, _) =>
@@ -177,6 +192,7 @@ namespace MyLaunchpad.UI
             _cfg = cfg;
             _page = 0;
             _layoutDirty = true;
+            _contentDirty = true;
             if (IsVisible) RefreshAll();
         }
 
@@ -186,24 +202,49 @@ namespace MyLaunchpad.UI
 
         public void Toggle()
         {
+            if (_warming) EndWarmUp();
             if (IsVisible && !_hiding) HideLauncher(); else ShowLauncher();
         }
 
+        // Screen the launcher is laid out for (pixels) and that screen's scale factor.
+        private Drawing.Rectangle _screen = Forms.Screen.PrimaryScreen?.Bounds ?? new Drawing.Rectangle(0, 0, 1920, 1080);
+        private double _dpiScale = 1;
+        private string _builtKey = "";
+        private bool _contentDirty = true;
+        private bool _warming;
+        private int _showGeneration;
+
         public void ShowLauncher()
         {
+            if (_warming) EndWarmUp();
             if (IsVisible && !_hiding) { Activate(); return; }
+            var timer = System.Diagnostics.Stopwatch.StartNew();
             _hiding = false;
+            int gen = ++_showGeneration;
 
-            var screen = Forms.Screen.FromPoint(Forms.Cursor.Position);
-            var b = screen.Bounds;
-            var shot = CaptureScreen(b);
-            BackdropImage.Source = shot;
-            // The window starts out looking exactly like the screen, then the screen blurs and dims
-            // while the icons fade in. (A regular window cannot fade itself in without slow layered rendering.)
-            Background = shot != null ? new ImageBrush(shot) { Stretch = Stretch.Fill } : new SolidColorBrush(Color.FromRgb(16, 16, 20));
-            BackdropBlur.Radius = 0;
+            var b = Forms.Screen.FromPoint(Forms.Cursor.Position).Bounds;
+            _screen = b;
+            _dpiScale = ScreenCapture.ScaleFor(b);
+
+            // Everything heavy happens before the window appears, so the animation never loses frames to it.
+            StopAnimations();
+            var shot = ScreenCapture.Capture(b, Math.Clamp(_cfg.Settings.Blur, 0, 80));
+            long captureMs = timer.ElapsedMilliseconds;
+            // The window first looks exactly like the screen; then the blurred copy, the dimming and the icons fade in.
+            Background = shot.Sharp != null ? new ImageBrush(shot.Sharp) { Stretch = Stretch.Fill } : new SolidColorBrush(Color.FromRgb(16, 16, 20));
+            BackdropImage.Source = shot.Blurred;
+            BackdropImage.Opacity = 0;
             Dim.Opacity = 0;
             ContentRoot.Opacity = 0;
+            ContentScale.ScaleX = ContentScale.ScaleY = 1.06;
+
+            SetEditMode(false);
+            CloseFolder();
+            if (SearchBox.Text.Length > 0) SearchBox.Text = "";
+            EnsureBuilt();
+            long buildMs = timer.ElapsedMilliseconds - captureMs;
+            // While zooming, draw the icons once into a bitmap and scale that, instead of redrawing every icon each frame.
+            ContentRoot.CacheMode = new BitmapCache();
 
             var helper = new WindowInteropHelper(this);
             helper.EnsureHandle();
@@ -212,24 +253,30 @@ namespace MyLaunchpad.UI
             Native.SetWindowPos(helper.Handle, Native.HWND_TOPMOST, b.X, b.Y, b.Width, b.Height, Native.SWP_SHOWWINDOW);
             Activate();
             Native.ForceForeground(helper.Handle);
-
-            SetEditMode(false);
-            CloseFolder();
-            SearchBox.Text = "";
-            UpdateLayout();
-            _layoutDirty = true;
-            RefreshAll();
-
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var dur = TimeSpan.FromMilliseconds(200);
-            BackdropBlur.BeginAnimation(BlurEffect.RadiusProperty, new DoubleAnimation(2, Math.Clamp(_cfg.Settings.Blur, 0, 80), dur) { EasingFunction = ease });
-            Dim.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 0.36, dur));
-            ContentRoot.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
-            var zoom = new DoubleAnimation(1.07, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease };
-            ContentScale.BeginAnimation(ScaleTransform.ScaleXProperty, zoom);
-            ContentScale.BeginAnimation(ScaleTransform.ScaleYProperty, zoom);
             SearchBox.Focus();
             Keyboard.Focus(SearchBox);
+
+            if (timer.ElapsedMilliseconds > 120)
+                Log.Write($"Slow open: capture {captureMs} ms, build {buildMs} ms, total {timer.ElapsedMilliseconds} ms");
+
+            // Start the animation only once the first frame is on screen, so it plays from its first frame.
+            AfterFrames(2, () =>
+            {
+                if (gen != _showGeneration || _hiding || !IsVisible) return;
+                var ease = new QuarticEase { EasingMode = EasingMode.EaseOut };
+                var dur = TimeSpan.FromMilliseconds(260);
+                BackdropImage.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
+                Dim.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 0.36, dur) { EasingFunction = ease });
+                ContentRoot.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)));
+                var zoom = new DoubleAnimation(1.06, 1, TimeSpan.FromMilliseconds(300)) { EasingFunction = ease };
+                zoom.Completed += (_, _) =>
+                {
+                    // Back to live drawing for sharp text and hover effects.
+                    if (gen == _showGeneration && !_hiding) ContentRoot.CacheMode = null;
+                };
+                ContentScale.BeginAnimation(ScaleTransform.ScaleXProperty, zoom);
+                ContentScale.BeginAnimation(ScaleTransform.ScaleYProperty, zoom);
+            });
         }
 
         public void HideLauncher(bool instant = false)
@@ -243,13 +290,17 @@ namespace MyLaunchpad.UI
                 return;
             }
             _hiding = true;
-            var dur = TimeSpan.FromMilliseconds(120);
-            var fade = new DoubleAnimation(0, dur);
-            fade.Completed += (_, _) => { if (_hiding) FinishHide(); };
+            int gen = ++_showGeneration;
+            ContentRoot.CacheMode = new BitmapCache();
+            var ease = new QuadraticEase { EasingMode = EasingMode.EaseIn };
+            var dur = TimeSpan.FromMilliseconds(160);
+            var fade = new DoubleAnimation(0, dur) { EasingFunction = ease };
+            fade.Completed += (_, _) => { if (_hiding && gen == _showGeneration) FinishHide(); };
             ContentRoot.BeginAnimation(OpacityProperty, fade);
-            Dim.BeginAnimation(OpacityProperty, new DoubleAnimation(0, dur));
-            BackdropBlur.BeginAnimation(BlurEffect.RadiusProperty, new DoubleAnimation(2, dur));
-            var zoom = new DoubleAnimation(1, 1.05, dur);
+            // Fading out the blur and dimming reveals the sharp screenshot, which matches the real desktop underneath.
+            Dim.BeginAnimation(OpacityProperty, new DoubleAnimation(0, dur) { EasingFunction = ease });
+            BackdropImage.BeginAnimation(OpacityProperty, new DoubleAnimation(0, dur) { EasingFunction = ease });
+            var zoom = new DoubleAnimation(1.04, dur) { EasingFunction = ease };
             ContentScale.BeginAnimation(ScaleTransform.ScaleXProperty, zoom);
             ContentScale.BeginAnimation(ScaleTransform.ScaleYProperty, zoom);
         }
@@ -257,54 +308,111 @@ namespace MyLaunchpad.UI
         private void FinishHide()
         {
             _hiding = false;
+            _showGeneration++;
             Hide();
-            ContentRoot.BeginAnimation(OpacityProperty, null);
-            Dim.BeginAnimation(OpacityProperty, null);
-            BackdropBlur.BeginAnimation(BlurEffect.RadiusProperty, null);
+            StopAnimations();
+            ContentRoot.CacheMode = null;
             SetEditMode(false);
             CloseFolder();
-            BackdropImage.Source = null; // release the screenshot
+            BackdropImage.Source = null; // release the screenshots
             Background = Brushes.Black;
+            // Rebuild the icons while nothing is on screen (this also refreshes "file missing" marks),
+            // so the next open has nothing to build.
+            _contentDirty = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => { if (!IsVisible) EnsureBuilt(); });
         }
 
-        private static BitmapSource? CaptureScreen(Drawing.Rectangle b)
+        private void StopAnimations()
         {
+            BackdropImage.BeginAnimation(OpacityProperty, null);
+            Dim.BeginAnimation(OpacityProperty, null);
+            ContentRoot.BeginAnimation(OpacityProperty, null);
+            ContentScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            ContentScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        }
+
+        /// <summary>Runs an action after the given number of rendered frames.</summary>
+        private static void AfterFrames(int frames, Action action)
+        {
+            EventHandler? h = null;
+            h = (_, _) =>
+            {
+                if (--frames > 0) return;
+                CompositionTarget.Rendering -= h;
+                action();
+            };
+            CompositionTarget.Rendering += h;
+        }
+
+        /// <summary>
+        /// Called once after start-up: builds the icons and draws the launcher once off screen, so the graphics
+        /// device, shaders and fonts are ready and the first real open is as smooth as the later ones.
+        /// </summary>
+        public void WarmUp()
+        {
+            if (IsVisible) return;
             try
             {
-                // Capture at half size: it is blurred anyway, and the smaller bitmap keeps memory low.
-                int w = Math.Max(1, b.Width / 2), h = Math.Max(1, b.Height / 2);
-                using var full = new Drawing.Bitmap(b.Width, b.Height, Drawing.Imaging.PixelFormat.Format32bppRgb);
-                using (var g = Drawing.Graphics.FromImage(full)) g.CopyFromScreen(b.X, b.Y, 0, 0, b.Size);
-                using var small = new Drawing.Bitmap(w, h, Drawing.Imaging.PixelFormat.Format32bppRgb);
-                using (var g = Drawing.Graphics.FromImage(small))
-                {
-                    g.InterpolationMode = Drawing.Drawing2D.InterpolationMode.HighQualityBilinear;
-                    g.DrawImage(full, 0, 0, w, h);
-                }
-                var data = small.LockBits(new Drawing.Rectangle(0, 0, w, h), Drawing.Imaging.ImageLockMode.ReadOnly, Drawing.Imaging.PixelFormat.Format32bppRgb);
-                try
-                {
-                    var src = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, data.Scan0, data.Stride * h, data.Stride);
-                    src.Freeze();
-                    return src;
-                }
-                finally { small.UnlockBits(data); }
+                _screen = Forms.Screen.PrimaryScreen?.Bounds ?? _screen;
+                _dpiScale = ScreenCapture.ScaleFor(_screen);
+                EnsureBuilt();
+                _warming = true;
+                ShowActivated = false;
+                ContentRoot.Opacity = 1;
+                var helper = new WindowInteropHelper(this);
+                helper.EnsureHandle();
+                Left = -32000; Top = -32000;
+                Native.SetWindowPos(helper.Handle, IntPtr.Zero, -32000, -32000, _screen.Width, _screen.Height, Native.SWP_NOACTIVATE);
+                Show();
+                Native.SetWindowPos(helper.Handle, IntPtr.Zero, -32000, -32000, _screen.Width, _screen.Height, Native.SWP_NOACTIVATE);
+                ContentRoot.CacheMode = new BitmapCache();
+                AfterFrames(3, () => { if (_warming) EndWarmUp(); });
             }
             catch (Exception ex)
             {
-                Log.Write("Screen capture failed: " + ex.Message);
-                return null;
+                Log.Write("Warm-up failed: " + ex.Message);
+                EndWarmUp();
             }
+        }
+
+        private void EndWarmUp()
+        {
+            _warming = false;
+            Hide();
+            ContentRoot.CacheMode = null;
+            ShowActivated = true;
         }
 
         // =====================================================================
         // Layout & rendering
         // =====================================================================
 
-        private void ComputeLayout()
+        /// <summary>Size of the icon area on the target screen, in device-independent units (works while hidden).</summary>
+        private (double w, double h) ScreenViewport()
         {
-            _vpW = Math.Max(200, PagesViewport.ActualWidth);
-            _vpH = Math.Max(150, PagesViewport.ActualHeight);
+            double scale = _dpiScale > 0 ? _dpiScale : 1;
+            var m = PagesViewport.Margin;
+            return (_screen.Width / scale - m.Left - m.Right, _screen.Height / scale - m.Top - m.Bottom);
+        }
+
+        private string LayoutKey() =>
+            $"{_screen.Width}x{_screen.Height}@{_dpiScale:F2}|{_cfg.Settings.IconSize}|{_cfg.Settings.Columns}x{_cfg.Settings.Rows}";
+
+        /// <summary>Builds the pages for the target screen if anything changed since the last build. Cheap otherwise.</summary>
+        private void EnsureBuilt()
+        {
+            if (!_contentDirty && !_layoutDirty && LayoutKey() == _builtKey) return;
+            var (w, h) = ScreenViewport();
+            ComputeLayout(w, h);
+            _layoutDirty = false;
+            _cfg.Normalize(Capacity);
+            RebuildPages();
+        }
+
+        private void ComputeLayout(double vpW, double vpH)
+        {
+            _vpW = Math.Max(200, vpW);
+            _vpH = Math.Max(150, vpH);
             int s = IconSize;
             double minCellW = s * 1.9, minCellH = s + 58;
             _cols = _cfg.Settings.Columns > 0 ? _cfg.Settings.Columns : Math.Clamp((int)((_vpW - 80) / minCellW), 3, 9);
@@ -318,7 +426,12 @@ namespace MyLaunchpad.UI
         /// <summary>Recomputes the grid if needed, then rebuilds every page and the search view.</summary>
         private void RefreshAll()
         {
-            if (_layoutDirty) { ComputeLayout(); _layoutDirty = false; }
+            if (_layoutDirty)
+            {
+                if (IsVisible && !_warming && PagesViewport.ActualWidth > 0) ComputeLayout(PagesViewport.ActualWidth, PagesViewport.ActualHeight);
+                else { var (w, h) = ScreenViewport(); ComputeLayout(w, h); }
+                _layoutDirty = false;
+            }
             if (_press != PressKind.Drag) _cfg.Normalize(Capacity);
             RebuildPages();
             if (Searching) RenderSearch();
@@ -327,6 +440,8 @@ namespace MyLaunchpad.UI
 
         private void RebuildPages()
         {
+            _builtKey = LayoutKey();
+            _contentDirty = false;
             PagesHost.Children.Clear();
             _pageCanvases.Clear();
             _tiles.Clear();
@@ -477,13 +592,23 @@ namespace MyLaunchpad.UI
             };
             host.Children.Add(t.DeleteBadge);
 
-            var name = new TextBlock
+            // A second, dark copy of the text one pixel lower works as a shadow without a per-icon effect,
+            // which would have to be re-rendered every animation frame.
+            double maxW = Math.Max(40, cellW - 10);
+            var nameShadow = new TextBlock
+            {
+                Text = item.Name, Foreground = ShadowBrush, FontSize = 13, TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = maxW, HorizontalAlignment = HorizontalAlignment.Center,
+                RenderTransform = new TranslateTransform(0, 1), IsHitTestVisible = false,
+            };
+            var nameText = new TextBlock
             {
                 Text = item.Name, Foreground = Brushes.White, FontSize = 13, TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = Math.Max(40, cellW - 10), Margin = new Thickness(0, 8, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Effect = new DropShadowEffect { BlurRadius = 4, ShadowDepth = 1, Opacity = 0.6, Color = Colors.Black },
+                TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = maxW, HorizontalAlignment = HorizontalAlignment.Center,
             };
+            var name = new Grid { Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
+            name.Children.Add(nameShadow);
+            name.Children.Add(nameText);
             stack.Children.Add(host);
             stack.Children.Add(name);
             root.Children.Add(stack);
@@ -1579,7 +1704,11 @@ namespace MyLaunchpad.UI
             _cfg.Normalize(Capacity);
             Save();
             if (IsVisible) RefreshAll();
-            else _layoutDirty = true;
+            else
+            {
+                _contentDirty = true;
+                Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => { if (!IsVisible) EnsureBuilt(); });
+            }
         }
 
         public void ShowToast(string text, int seconds = 4)
