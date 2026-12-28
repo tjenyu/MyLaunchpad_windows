@@ -21,6 +21,8 @@ namespace MyLaunchpad
         {
             base.OnStartup(e);
             ConfigStore.Init();
+            foreach (var note in Program.StartupNotes) Log.Write(note);
+            ProcessTuning.OptOutOfPowerThrottling();
 
             DispatcherUnhandledException += (_, ex) =>
             {

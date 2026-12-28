@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -33,54 +34,58 @@ namespace MyLaunchpad.Core
             public BitmapSource? Blurred;
         }
 
+        // Everything below is allocated once per screen size and reused on every open. Allocating a new
+        // full-screen bitmap each time (about 33 MB on a 4K screen) made memory grow and, after a while,
+        // triggered large garbage collections right when the launcher was opening.
+        private static IntPtr _bigDc, _bigBmp, _bigOld, _bigBits;
+        private static int _bigW, _bigH;
+        private static IntPtr _smallDc, _smallBmp, _smallOld, _smallBits;
+        private static int _smallW, _smallH;
+        private static WriteableBitmap? _sharp, _blurred;
+        private static byte[] _px = Array.Empty<byte>(), _tmp = Array.Empty<byte>();
+
         /// <param name="blur">The blur setting (0–80): roughly the blur radius in screen pixels.</param>
         public static Result Capture(System.Drawing.Rectangle b, int blur)
         {
             var result = new Result();
             int w = Math.Max(1, b.Width), h = Math.Max(1, b.Height);
             IntPtr screen = GetDC(IntPtr.Zero);
-            IntPtr bigDc = IntPtr.Zero, bigBmp = IntPtr.Zero, oldBig = IntPtr.Zero;
-            IntPtr smallDc = IntPtr.Zero, smallBmp = IntPtr.Zero, oldSmall = IntPtr.Zero;
             try
             {
                 // 1. Full-size copy straight into memory we can read (one GDI call, no extra conversions).
-                bigDc = CreateCompatibleDC(screen);
-                bigBmp = Dib(screen, w, h, out IntPtr bigBits);
-                if (bigBmp == IntPtr.Zero) return result;
-                oldBig = SelectObject(bigDc, bigBmp);
-                if (!BitBlt(bigDc, 0, 0, w, h, screen, b.X, b.Y, SRCCOPY)) return result;
-                var sharp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, bigBits, w * 4 * h, w * 4);
-                sharp.Freeze();
-                result.Sharp = sharp;
+                if (!EnsureDib(screen, ref _bigDc, ref _bigBmp, ref _bigOld, ref _bigBits, ref _bigW, ref _bigH, w, h)) return result;
+                if (!BitBlt(_bigDc, 0, 0, w, h, screen, b.X, b.Y, SRCCOPY)) return result;
+                if (_sharp == null || _sharp.PixelWidth != w || _sharp.PixelHeight != h)
+                    _sharp = new WriteableBitmap(w, h, 96, 96, PixelFormats.Bgr32, null);
+                _sharp.WritePixels(new Int32Rect(0, 0, w, h), _bigBits, w * 4 * h, w * 4);
+                result.Sharp = _sharp;
 
-                if (blur <= 0) { result.Blurred = sharp; return result; }
+                if (blur <= 0) { result.Blurred = _sharp; return result; }
 
                 // 2. Shrink it (the graphics driver averages pixels for us), then blur the small copy.
                 //    Blurring a picture 1/8 the size is ~60x less work, and once blurred it scales back up smoothly.
                 int factor = Math.Clamp(blur / 4, 2, 8);
                 int sw = Math.Max(1, w / factor), sh = Math.Max(1, h / factor);
-                smallDc = CreateCompatibleDC(screen);
-                smallBmp = Dib(screen, sw, sh, out IntPtr smallBits);
-                if (smallBmp == IntPtr.Zero) return result;
-                oldSmall = SelectObject(smallDc, smallBmp);
-                SetStretchBltMode(smallDc, HALFTONE);
-                SetBrushOrgEx(smallDc, 0, 0, IntPtr.Zero);
-                StretchBlt(smallDc, 0, 0, sw, sh, bigDc, 0, 0, w, h, SRCCOPY);
+                if (!EnsureDib(screen, ref _smallDc, ref _smallBmp, ref _smallOld, ref _smallBits, ref _smallW, ref _smallH, sw, sh)) return result;
+                SetStretchBltMode(_smallDc, HALFTONE);
+                SetBrushOrgEx(_smallDc, 0, 0, IntPtr.Zero);
+                StretchBlt(_smallDc, 0, 0, sw, sh, _bigDc, 0, 0, w, h, SRCCOPY);
 
-                var px = new byte[sw * sh * 4];
-                Marshal.Copy(smallBits, px, 0, px.Length);
+                int n = sw * sh * 4;
+                if (_px.Length != n) { _px = new byte[n]; _tmp = new byte[n]; }
+                Marshal.Copy(_smallBits, _px, 0, n);
                 // Three box blurs in a row look like a Gaussian blur; pick the box size for the requested strength.
                 double sigma = blur / 2.5 / factor;
                 int r = Math.Max(1, (int)Math.Round(Math.Sqrt(sigma * sigma + 0.25) - 0.5));
-                var tmp = new byte[px.Length];
                 for (int pass = 0; pass < 3; pass++)
                 {
-                    BoxBlurH(px, tmp, sw, sh, r);
-                    BoxBlurV(tmp, px, sw, sh, r);
+                    BoxBlurH(_px, _tmp, sw, sh, r);
+                    BoxBlurV(_tmp, _px, sw, sh, r);
                 }
-                var blurred = BitmapSource.Create(sw, sh, 96, 96, PixelFormats.Bgr32, null, px, sw * 4);
-                blurred.Freeze();
-                result.Blurred = blurred;
+                if (_blurred == null || _blurred.PixelWidth != sw || _blurred.PixelHeight != sh)
+                    _blurred = new WriteableBitmap(sw, sh, 96, 96, PixelFormats.Bgr32, null);
+                _blurred.WritePixels(new Int32Rect(0, 0, sw, sh), _px, sw * 4, 0);
+                result.Blurred = _blurred;
                 return result;
             }
             catch (Exception ex)
@@ -90,14 +95,30 @@ namespace MyLaunchpad.Core
             }
             finally
             {
-                if (oldSmall != IntPtr.Zero) SelectObject(smallDc, oldSmall);
-                if (smallBmp != IntPtr.Zero) DeleteObject(smallBmp);
-                if (smallDc != IntPtr.Zero) DeleteDC(smallDc);
-                if (oldBig != IntPtr.Zero) SelectObject(bigDc, oldBig);
-                if (bigBmp != IntPtr.Zero) DeleteObject(bigBmp);
-                if (bigDc != IntPtr.Zero) DeleteDC(bigDc);
                 ReleaseDC(IntPtr.Zero, screen);
             }
+        }
+
+        /// <summary>Keeps one memory DC + DIB of the given size, recreating it only when the size changes.</summary>
+        private static bool EnsureDib(IntPtr screen, ref IntPtr dc, ref IntPtr bmp, ref IntPtr old, ref IntPtr bits,
+                                      ref int curW, ref int curH, int w, int h)
+        {
+            if (bmp != IntPtr.Zero && curW == w && curH == h) return true;
+            if (dc != IntPtr.Zero)
+            {
+                if (old != IntPtr.Zero) SelectObject(dc, old);
+                if (bmp != IntPtr.Zero) DeleteObject(bmp);
+                DeleteDC(dc);
+            }
+            dc = bmp = old = bits = IntPtr.Zero;
+            curW = curH = 0;
+            dc = CreateCompatibleDC(screen);
+            if (dc == IntPtr.Zero) return false;
+            bmp = Dib(screen, w, h, out bits);
+            if (bmp == IntPtr.Zero) { DeleteDC(dc); dc = IntPtr.Zero; return false; }
+            old = SelectObject(dc, bmp);
+            curW = w; curH = h;
+            return true;
         }
 
         private static IntPtr Dib(IntPtr dc, int w, int h, out IntPtr bits)

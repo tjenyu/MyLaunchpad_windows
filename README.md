@@ -44,6 +44,19 @@ Windows 全螢幕啟動器，操作仿 macOS Launchpad。清單完全由你手�
 - 隨 Windows 啟動（啟動後留在系統匣）
 - 匯出 / 匯入備份（單一 JSON，含圖示）
 
+## 開啟變慢時
+
+開啟（從按下快捷鍵到畫面出現）超過 0.15 秒時，程式會在 `%AppData%\MyLaunchpad\log.txt` 記一行「Slow open」，例如：
+
+```
+Slow open: total 620 ms = capture 40 + build 2 + show 30 + first frame 548; idle 95 min, memory 60→180 MB, full GCs 0
+```
+
+- capture：截取螢幕　build：建立圖示　show：顯示視窗　first frame：畫出第一格畫面
+- idle：距離上次開啟幾分鐘　memory：開啟前後的實體記憶體用量（前面的數字很小代表被 Windows 換出去了）
+
+把這幾行貼給開發者就能看出慢在哪裡。
+
 ## 從原始碼編譯
 
 需要 .NET 8 SDK（Windows 版）：

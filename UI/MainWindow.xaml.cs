@@ -177,7 +177,19 @@ namespace MyLaunchpad.UI
                     }
                 });
             };
-            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() => _layoutDirty = true);
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() => { _layoutDirty = true; ScheduleRewarm(); });
+            // After sleep, unlocking or a remote-desktop reconnect the graphics device is rebuilt on the next draw;
+            // do that now, off screen, instead of on the next open.
+            Microsoft.Win32.SystemEvents.PowerModeChanged += (_, e) =>
+            {
+                if (e.Mode == Microsoft.Win32.PowerModes.Resume) Dispatcher.BeginInvoke(ScheduleRewarm);
+            };
+            Microsoft.Win32.SystemEvents.SessionSwitch += (_, e) =>
+            {
+                if (e.Reason is Microsoft.Win32.SessionSwitchReason.SessionUnlock or Microsoft.Win32.SessionSwitchReason.ConsoleConnect
+                    or Microsoft.Win32.SessionSwitchReason.RemoteConnect or Microsoft.Win32.SessionSwitchReason.SessionLogon)
+                    Dispatcher.BeginInvoke(ScheduleRewarm);
+            };
 
             SourceInitialized += (_, _) =>
             {
@@ -213,12 +225,18 @@ namespace MyLaunchpad.UI
         private bool _contentDirty = true;
         private bool _warming;
         private int _showGeneration;
+        private readonly ImageBrush _screenBrush = new() { Stretch = Stretch.Fill };
+        private DateTime _lastOpen = DateTime.Now;
 
         public void ShowLauncher()
         {
             if (_warming) EndWarmUp();
             if (IsVisible && !_hiding) { Activate(); return; }
             var timer = System.Diagnostics.Stopwatch.StartNew();
+            double idleMin = (DateTime.Now - _lastOpen).TotalMinutes;
+            _lastOpen = DateTime.Now;
+            long wsBefore = Environment.WorkingSet;
+            int gcBefore = GC.CollectionCount(2);
             _hiding = false;
             int gen = ++_showGeneration;
 
@@ -231,7 +249,8 @@ namespace MyLaunchpad.UI
             var shot = ScreenCapture.Capture(b, Math.Clamp(_cfg.Settings.Blur, 0, 80));
             long captureMs = timer.ElapsedMilliseconds;
             // The window first looks exactly like the screen; then the blurred copy, the dimming and the icons fade in.
-            Background = shot.Sharp != null ? new ImageBrush(shot.Sharp) { Stretch = Stretch.Fill } : new SolidColorBrush(Color.FromRgb(16, 16, 20));
+            if (shot.Sharp != null) { _screenBrush.ImageSource = shot.Sharp; Background = _screenBrush; }
+            else Background = new SolidColorBrush(Color.FromRgb(16, 16, 20));
             BackdropImage.Source = shot.Blurred;
             BackdropImage.Opacity = 0;
             Dim.Opacity = 0;
@@ -255,9 +274,17 @@ namespace MyLaunchpad.UI
             Native.ForceForeground(helper.Handle);
             SearchBox.Focus();
             Keyboard.Focus(SearchBox);
+            long showMs = timer.ElapsedMilliseconds - captureMs - buildMs;
 
-            if (timer.ElapsedMilliseconds > 120)
-                Log.Write($"Slow open: capture {captureMs} ms, build {buildMs} ms, total {timer.ElapsedMilliseconds} ms");
+            // Record where the time went when an open is slow (time until the first frame is on screen).
+            AfterFrames(1, () =>
+            {
+                long total = timer.ElapsedMilliseconds;
+                if (total <= 150) return;
+                long firstFrameMs = total - captureMs - buildMs - showMs;
+                Log.Write($"Slow open: total {total} ms = capture {captureMs} + build {buildMs} + show {showMs} + first frame {firstFrameMs}; " +
+                          $"idle {idleMin:F0} min, memory {wsBefore >> 20}→{Environment.WorkingSet >> 20} MB, full GCs {GC.CollectionCount(2) - gcBefore}");
+            });
 
             // Start the animation only once the first frame is on screen, so it plays from its first frame.
             AfterFrames(2, () =>
@@ -273,6 +300,8 @@ namespace MyLaunchpad.UI
                 {
                     // Back to live drawing for sharp text and hover effects.
                     if (gen == _showGeneration && !_hiding) ContentRoot.CacheMode = null;
+                    // Everything an open needs has just been used: ask Windows to keep it in memory while hidden.
+                    Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, ProcessTuning.KeepResident);
                 };
                 ContentScale.BeginAnimation(ScaleTransform.ScaleXProperty, zoom);
                 ContentScale.BeginAnimation(ScaleTransform.ScaleYProperty, zoom);
@@ -314,8 +343,8 @@ namespace MyLaunchpad.UI
             ContentRoot.CacheMode = null;
             SetEditMode(false);
             CloseFolder();
-            BackdropImage.Source = null; // release the screenshots
-            Background = Brushes.Black;
+            // The screenshot bitmaps are kept and reused by the next open (allocating new ones each time
+            // made memory grow until a large clean-up landed in the middle of an open).
             // Rebuild the icons while nothing is on screen (this also refreshes "file missing" marks),
             // so the next open has nothing to build.
             _contentDirty = true;
@@ -373,6 +402,21 @@ namespace MyLaunchpad.UI
                 Log.Write("Warm-up failed: " + ex.Message);
                 EndWarmUp();
             }
+        }
+
+        private DispatcherTimer? _rewarmTimer;
+
+        /// <summary>Warms up again a few seconds after the PC wakes or is unlocked (once things have settled).</summary>
+        private void ScheduleRewarm()
+        {
+            _rewarmTimer?.Stop();
+            _rewarmTimer = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(4) };
+            _rewarmTimer.Tick += (_, _) =>
+            {
+                _rewarmTimer!.Stop();
+                if (!IsVisible && !_hiding && !ProcessTuning.FullScreenAppRunning()) WarmUp();
+            };
+            _rewarmTimer.Start();
         }
 
         private void EndWarmUp()
